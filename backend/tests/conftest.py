@@ -1,13 +1,16 @@
 import asyncio
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
-from app.db.base import Base
 from app import models  # noqa: F401
+from app.db.base import Base
+from app.db.session import get_session
+from app.main import app
 
 server_url, _, _ = settings.database_url.rpartition("/")
 TEST_DB_URL = f"{server_url}/shanyraq_test"
@@ -40,3 +43,18 @@ async def session():
     async with AsyncSession(engine, expire_on_commit=False) as session:
         yield session
     await engine.dispose()
+
+
+@pytest.fixture
+async def client(session):
+    """An HTTP client that talks to the app using the test database."""
+
+    async def use_test_session():
+        yield session
+
+    app.dependency_overrides[get_session] = use_test_session
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        yield client
+    app.dependency_overrides.clear()

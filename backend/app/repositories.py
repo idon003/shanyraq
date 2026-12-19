@@ -46,6 +46,12 @@ class DepartmentRepository(TenantRepository):
 class UserRepository(TenantRepository):
     model = User
 
+    async def get_by_email(self, email: str):
+        query = select(User).where(
+            User.email == email, User.tenant_id == self.tenant_id
+        )
+        return await self.session.scalar(query)
+
 
 class RequestRepository(TenantRepository):
     model = Request

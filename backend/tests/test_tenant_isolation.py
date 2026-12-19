@@ -6,8 +6,8 @@ from app.repositories import DepartmentRepository, RequestRepository, UserReposi
 
 
 async def make_tenants(session):
-    acme = Tenant(name="Acme")
-    globex = Tenant(name="Globex")
+    acme = Tenant(name="Acme", slug="acme")
+    globex = Tenant(name="Globex", slug="globex")
     session.add_all([acme, globex])
     await session.commit()
     return acme, globex
@@ -32,7 +32,9 @@ async def test_tenant_cannot_see_other_tenants_requests(session):
     acme, globex = await make_tenants(session)
 
     dept = DepartmentRepository(session, acme.id).add(name="IT")
-    user = UserRepository(session, acme.id).add(email="ann@acme.com", full_name="Ann")
+    user = UserRepository(session, acme.id).add(
+        email="ann@acme.com", full_name="Ann", password_hash="x"
+    )
     await session.flush()
 
     request = RequestRepository(session, acme.id).add(
