@@ -40,3 +40,15 @@ async def create_user(
     )
     assert login.status_code == 200
     return login.json()
+
+
+async def create_department(client, admin_tokens, name):
+    response = await client.post(
+        "/departments", headers=auth(admin_tokens), json={"name": name}
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+async def user_id(client, tokens):
+    return (await client.get("/me", headers=auth(tokens))).json()["id"]

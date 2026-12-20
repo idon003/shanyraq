@@ -42,6 +42,12 @@ Docs are at http://localhost:8000/docs. Run tests with `pytest` from `backend/`.
 | `GET /departments` | any user | list departments of your company |
 | `POST /departments` | admin | create a department |
 | `GET /users`, `POST /users` | admin | list or create users |
+| `POST /requests` | any user | submit a request to a department |
+| `GET /requests` | any user | list the requests you can see (`status`, `department_id`, `limit`, `offset`) |
+| `GET /requests/{id}` | any user | one request, if you can see it |
+| `POST /requests/{id}/assign` | manager of the department, admin | give the request to someone in that department |
+| `POST /requests/{id}/status` | depends on the status | move the request forward, reject it or cancel it |
+| `GET/POST /requests/{id}/comments` | anyone who can see the request | read or add comments |
 
 ## Design decisions
 
@@ -61,3 +67,8 @@ Docs are at http://localhost:8000/docs. Run tests with `pytest` from `backend/`.
 
 **Roles and resource checks are separate.** `require_role` answers "may this role call this endpoint". `can_manage_department` (`app/permissions.py`) answers "may this manager act on this department's data". Admins manage every department, managers only their own.
 
+**A request moves through a fixed set of statuses.** `submitted` goes to `assigned`, then `in_progress`, then `done`. A request can be `rejected` at any point before it is done, and `cancelled` by its creator before work starts. `done`, `rejected` and `cancelled` are final. The allowed moves are one dictionary in `app/workflow.py`, so the rules are easy to read and test. An invalid move returns 409, and a move you are not allowed to make returns 403.
+
+**Who can see a request is a database filter, not a check after loading.** Employees see requests they created or are assigned to, managers also see their department's requests, and admins see all. The rule is a SQL condition (`visible_requests` in `app/permissions.py`), so lists and pagination counts are right without loading rows only to throw them away. A request you cannot see returns 404, the same as one that does not exist, so its existence is not revealed.
+
+**Lists are paginated** with `limit` (1 to 100) and `offset`, and return the total count. Newest requests come first.

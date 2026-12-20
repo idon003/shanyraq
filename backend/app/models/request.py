@@ -18,6 +18,7 @@ class Status(str, enum.Enum):
 
 class Request(Base):
     __tablename__ = "requests"
+    __mapper_args__ = {"eager_defaults": True}
     __table_args__ = (
         Index("ix_requests_tenant_status", "tenant_id", "status"),
         Index("ix_requests_tenant_department", "tenant_id", "department_id"),

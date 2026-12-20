@@ -1,8 +1,9 @@
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
-from app.models import Role
+from app.models import Role, Status
 
 Email = Annotated[EmailStr, AfterValidator(str.lower)]
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9-]{3,50}$")]
@@ -59,3 +60,52 @@ class DepartmentOut(BaseModel):
 
     id: int
     name: str
+
+
+class RequestIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+    department_id: int
+
+
+class RequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    description: str
+    status: Status
+    created_by_id: int
+    department_id: int
+    assignee_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RequestPage(BaseModel):
+    items: list[RequestOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class AssignIn(BaseModel):
+    assignee_id: int
+
+
+class StatusIn(BaseModel):
+    status: Status
+
+
+class CommentIn(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class CommentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    request_id: int
+    author_id: int
+    body: str
+    created_at: datetime

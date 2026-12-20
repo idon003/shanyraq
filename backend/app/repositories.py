@@ -1,8 +1,9 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
-from app.models import Department, Request, User
+from app.models import Comment, Department, Request, User
+from app.permissions import visible_requests
 
 
 class TenantRepository:
@@ -55,3 +56,47 @@ class UserRepository(TenantRepository):
 
 class RequestRepository(TenantRepository):
     model = Request
+
+    async def get_visible(self, id: int, user: User):
+        """Get a request, but only if this user is allowed to see it."""
+        query = select(Request).where(
+            Request.id == id,
+            Request.tenant_id == self.tenant_id,
+            visible_requests(user),
+        )
+        return await self.session.scalar(query)
+
+    async def list_visible(
+        self, user: User, status=None, department_id=None, limit=20, offset=0
+    ):
+        """Return one page of visible requests (newest first) and the total count."""
+        conditions = [Request.tenant_id == self.tenant_id, visible_requests(user)]
+        if status is not None:
+            conditions.append(Request.status == status)
+        if department_id is not None:
+            conditions.append(Request.department_id == department_id)
+
+        total = await self.session.scalar(
+            select(func.count()).select_from(Request).where(*conditions)
+        )
+        query = (
+            select(Request)
+            .where(*conditions)
+            .order_by(Request.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        items = list(await self.session.scalars(query))
+        return items, total
+
+
+class CommentRepository(TenantRepository):
+    model = Comment
+
+    async def list_for_request(self, request_id: int):
+        query = (
+            select(Comment)
+            .where(Comment.request_id == request_id, Comment.tenant_id == self.tenant_id)
+            .order_by(Comment.id)
+        )
+        return list(await self.session.scalars(query))
