@@ -6,7 +6,7 @@ from app.core.security import hash_password
 from app.db.session import get_session
 from app.deps import get_current_user, require_role
 from app.models import Role, User
-from app.repositories import DepartmentRepository, UserRepository
+from app.repositories import AuditRepository, DepartmentRepository, UserRepository
 from app.schemas import UserIn, UserOut
 
 router = APIRouter(tags=["users"])
@@ -46,8 +46,21 @@ async def create_user(
         department_id=body.department_id,
     )
     try:
-        await session.commit()
+        await session.flush()  # gives the new user its id, fails if the email is taken
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status_code=409, detail="Email is already used")
+
+    AuditRepository(session, admin.tenant_id).record(
+        admin,
+        "user.created",
+        "user",
+        user.id,
+        after={
+            "email": user.email,
+            "role": user.role.value,
+            "department_id": user.department_id,
+        },
+    )
+    await session.commit()
     return user

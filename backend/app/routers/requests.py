@@ -6,6 +6,7 @@ from app.deps import get_current_user
 from app.models import Status, User
 from app.permissions import can_manage_department
 from app.repositories import (
+    AuditRepository,
     CommentRepository,
     DepartmentRepository,
     RequestRepository,
@@ -13,6 +14,7 @@ from app.repositories import (
 )
 from app.schemas import (
     AssignIn,
+    AuditLogOut,
     CommentIn,
     CommentOut,
     RequestIn,
@@ -57,6 +59,14 @@ async def create_request(
         description=body.description,
         department_id=body.department_id,
         created_by_id=user.id,
+    )
+    await session.flush()  # gives the new request its id
+    AuditRepository(session, user.tenant_id).record(
+        user,
+        "request.created",
+        "request",
+        request.id,
+        after={"status": request.status.value, "department_id": request.department_id},
     )
     await session.commit()
     return request
@@ -110,8 +120,17 @@ async def assign_request(
             status_code=400, detail="Assignee must belong to the request's department"
         )
 
+    before = {"status": request.status.value, "assignee_id": request.assignee_id}
     request.assignee_id = assignee.id
     request.status = Status.assigned
+    AuditRepository(session, user.tenant_id).record(
+        user,
+        "request.assigned",
+        "request",
+        request.id,
+        before=before,
+        after={"status": request.status.value, "assignee_id": request.assignee_id},
+    )
     await session.commit()
     return request
 
@@ -137,9 +156,28 @@ async def change_status(
             detail=f"Cannot go from {request.status.value} to {body.status.value}",
         )
 
+    before = {"status": request.status.value}
     request.status = body.status
+    AuditRepository(session, user.tenant_id).record(
+        user,
+        "request.status_changed",
+        "request",
+        request.id,
+        before=before,
+        after={"status": request.status.value},
+    )
     await session.commit()
     return request
+
+
+@router.get("/{request_id}/history", response_model=list[AuditLogOut])
+async def request_history(
+    request_id: int,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await get_request_or_404(request_id, user, session)
+    return await AuditRepository(session, user.tenant_id).list_for("request", request_id)
 
 
 @router.get("/{request_id}/comments", response_model=list[CommentOut])

@@ -2,7 +2,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
-from app.models import Comment, Department, Request, User
+from app.models import AuditLog, Comment, Department, Request, User
 from app.permissions import visible_requests
 
 
@@ -105,5 +105,35 @@ class CommentRepository(TenantRepository):
             select(Comment)
             .where(Comment.request_id == request_id, Comment.tenant_id == self.tenant_id)
             .order_by(Comment.id)
+        )
+        return list(await self.session.scalars(query))
+
+
+class AuditRepository(TenantRepository):
+    """Only adds and reads entries. There is deliberately no way to edit or delete one."""
+
+    model = AuditLog
+
+    def record(self, actor, action, entity_type, entity_id, before=None, after=None):
+        """Add an entry to the current transaction. It is saved by the caller's commit,
+        together with the change it describes."""
+        return self.add(
+            actor_id=actor.id,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            before=before,
+            after=after,
+        )
+
+    async def list_for(self, entity_type: str, entity_id: int):
+        query = (
+            select(AuditLog)
+            .where(
+                AuditLog.tenant_id == self.tenant_id,
+                AuditLog.entity_type == entity_type,
+                AuditLog.entity_id == entity_id,
+            )
+            .order_by(AuditLog.id)
         )
         return list(await self.session.scalars(query))

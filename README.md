@@ -47,6 +47,7 @@ Docs are at http://localhost:8000/docs. Run tests with `pytest` from `backend/`.
 | `GET /requests/{id}` | any user | one request, if you can see it |
 | `POST /requests/{id}/assign` | manager of the department, admin | give the request to someone in that department |
 | `POST /requests/{id}/status` | depends on the status | move the request forward, reject it or cancel it |
+| `GET /requests/{id}/history` | anyone who can see the request | who did what and when, with the state before and after |
 | `GET/POST /requests/{id}/comments` | anyone who can see the request | read or add comments |
 
 ## Design decisions
@@ -74,4 +75,6 @@ Docs are at http://localhost:8000/docs. Run tests with `pytest` from `backend/`.
 **Lists are paginated** with `limit` (1 to 100) and `offset`, and return the total count. Newest requests come first.
 
 **Two people cannot change the same request at once.** Assigning or changing the status first locks the request's row (`SELECT ... FOR UPDATE`), checks the rules, writes, and commits. If two managers press "assign" at the same moment, the second waits for the first to finish and then sees the request is already assigned, so it gets a 409 instead of silently overwriting the first. I chose a row lock over an optimistic version column because conflicts here are real and the lock is held for a few milliseconds. The lock is only on the one request, so requests do not block each other. `tests/test_concurrency.py` fires ten assigns at once and checks that exactly one wins and that the saved assignee is the winner's.
+
+**The audit log is saved in the same transaction as the change.** Creating a request, assigning it and every status change add a row to `audit_logs` (who, what, when, and the values before and after as JSON), and one `commit` saves both. If the audit row cannot be written, the change is rolled back too, so there is never a change without a record, or a record of something that did not happen. Changes that are refused (403, 409) are not logged because nothing happened. The log is append-only in the code: the repository only has `record` and `list_for`, and there is no endpoint to edit or delete entries. Anyone who can see a request can read its history, so employees can follow the progress of their own requests. `tests/test_audit.py` includes a test that breaks the audit write on purpose and checks the request is left unchanged.
 

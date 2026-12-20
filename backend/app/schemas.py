@@ -109,3 +109,14 @@ class CommentOut(BaseModel):
     author_id: int
     body: str
     created_at: datetime
+
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor_id: int
+    action: str
+    before: dict | None
+    after: dict | None
+    created_at: datetime
