@@ -1,51 +1,11 @@
-import pytest
-
-from tests.helpers import auth, create_department, create_user, register, user_id
-
-
-@pytest.fixture
-async def company(client):
-    """Acme with an admin, two departments and a few users."""
-    admin = await register(client)
-    it = await create_department(client, admin, "IT")
-    hr = await create_department(client, admin, "HR")
-
-    people = {
-        "admin": admin,
-        "it_manager": await create_user(client, admin, "itm@acme.com", "manager", it),
-        "it_agent": await create_user(client, admin, "agent@acme.com", "employee", it),
-        "hr_manager": await create_user(client, admin, "hrm@acme.com", "manager", hr),
-        "alice": await create_user(client, admin, "alice@acme.com"),
-        "bob": await create_user(client, admin, "bob@acme.com"),
-    }
-    ids = {name: await user_id(client, tokens) for name, tokens in people.items()}
-    return {"people": people, "ids": ids, "it": it, "hr": hr}
-
-
-async def create_request(client, company, who="alice", department="it", title="Laptop"):
-    response = await client.post(
-        "/requests",
-        headers=auth(company["people"][who]),
-        json={"title": title, "department_id": company[department]},
-    )
-    assert response.status_code == 201
-    return response.json()["id"]
-
-
-async def assign(client, company, request_id, to="it_agent", by="it_manager"):
-    return await client.post(
-        f"/requests/{request_id}/assign",
-        headers=auth(company["people"][by]),
-        json={"assignee_id": company["ids"][to]},
-    )
-
-
-async def set_status(client, company, request_id, status, by):
-    return await client.post(
-        f"/requests/{request_id}/status",
-        headers=auth(company["people"][by]),
-        json={"status": status},
-    )
+from tests.helpers import (
+    assign,
+    auth,
+    create_department,
+    create_request,
+    register,
+    set_status,
+)
 
 
 async def test_create_request(client, company):

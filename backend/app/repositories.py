@@ -57,13 +57,20 @@ class UserRepository(TenantRepository):
 class RequestRepository(TenantRepository):
     model = Request
 
-    async def get_visible(self, id: int, user: User):
-        """Get a request, but only if this user is allowed to see it."""
+    async def get_visible(self, id: int, user: User, lock=False):
+        """Get a request, but only if this user is allowed to see it.
+
+        With lock=True the row is locked until the transaction ends
+        (SELECT ... FOR UPDATE). Anyone else trying to change the same request
+        waits, then sees the new state. Use it when you are about to change it.
+        """
         query = select(Request).where(
             Request.id == id,
             Request.tenant_id == self.tenant_id,
             visible_requests(user),
         )
+        if lock:
+            query = query.with_for_update()
         return await self.session.scalar(query)
 
     async def list_visible(

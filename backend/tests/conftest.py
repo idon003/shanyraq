@@ -11,6 +11,7 @@ from app import models  # noqa: F401
 from app.db.base import Base
 from app.db.session import get_session
 from app.main import app
+from tests.helpers import create_department, create_user, register, user_id
 
 server_url, _, _ = settings.database_url.rpartition("/")
 TEST_DB_URL = f"{server_url}/shanyraq_test"
@@ -34,27 +35,53 @@ def create_test_database():
 
 
 @pytest.fixture
-async def session():
-    """A session on a fresh, empty set of tables for each test."""
+async def engine():
+    """An engine for the test database, with fresh empty tables for each test."""
     engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
-    async with AsyncSession(engine, expire_on_commit=False) as session:
-        yield session
+    yield engine
     await engine.dispose()
 
 
 @pytest.fixture
-async def client(session):
-    """An HTTP client that talks to the app using the test database."""
-
-    async def use_test_session():
+async def session(engine):
+    async with AsyncSession(engine, expire_on_commit=False) as session:
         yield session
 
-    app.dependency_overrides[get_session] = use_test_session
+
+@pytest.fixture
+async def client(engine):
+    """An HTTP client for the app. Like in production, each request gets its own
+    session and database connection, so requests can run in parallel."""
+
+    async def new_session():
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = new_session
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
         yield client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+async def company(client):
+    """Acme with an admin, two departments (IT and HR) and a few users."""
+    admin = await register(client)
+    it = await create_department(client, admin, "IT")
+    hr = await create_department(client, admin, "HR")
+
+    people = {
+        "admin": admin,
+        "it_manager": await create_user(client, admin, "itm@acme.com", "manager", it),
+        "it_agent": await create_user(client, admin, "agent@acme.com", "employee", it),
+        "hr_manager": await create_user(client, admin, "hrm@acme.com", "manager", hr),
+        "alice": await create_user(client, admin, "alice@acme.com"),
+        "bob": await create_user(client, admin, "bob@acme.com"),
+    }
+    ids = {name: await user_id(client, tokens) for name, tokens in people.items()}
+    return {"people": people, "ids": ids, "it": it, "hr": hr}

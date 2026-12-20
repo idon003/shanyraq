@@ -25,10 +25,15 @@ from app.workflow import can_change_status, is_valid_transition
 router = APIRouter(prefix="/requests", tags=["requests"])
 
 
-async def get_request_or_404(request_id: int, user: User, session: AsyncSession):
-    """Load a request, or 404 if it does not exist or the user cannot see it."""
+async def get_request_or_404(
+    request_id: int, user: User, session: AsyncSession, lock=False
+):
+    """Load a request, or 404 if it does not exist or the user cannot see it.
+
+    Pass lock=True when the request is about to be changed.
+    """
     request = await RequestRepository(session, user.tenant_id).get_visible(
-        request_id, user
+        request_id, user, lock
     )
     if request is None:
         raise HTTPException(status_code=404, detail="Request not found")
@@ -88,7 +93,7 @@ async def assign_request(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    request = await get_request_or_404(request_id, user, session)
+    request = await get_request_or_404(request_id, user, session, lock=True)
 
     if not can_manage_department(user, request.department_id):
         raise HTTPException(status_code=403, detail="Not allowed")
@@ -118,7 +123,7 @@ async def change_status(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    request = await get_request_or_404(request_id, user, session)
+    request = await get_request_or_404(request_id, user, session, lock=True)
 
     if body.status == Status.assigned:
         raise HTTPException(
