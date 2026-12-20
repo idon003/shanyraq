@@ -1,25 +1,25 @@
 # Shanyraq
 
-Every request. Every department. One place.
+Каждая заявка. Каждый отдел. В одном месте.
 
-Shanyraq is a multi-tenant platform for managing internal company requests. Employees submit requests (a new laptop, an employment certificate, a contract review), departments pick them up, and everyone can follow a request from submission to completion.
+Shanyraq — мультитенантная платформа для управления внутренними заявками компании. Сотрудники подают заявки (новый ноутбук, справка с места работы, проверка договора), отделы берут их в работу, а каждый может отслеживать заявку от подачи до выполнения.
 
-## Stack
+## Стек
 
 FastAPI, PostgreSQL, SQLAlchemy (async), Alembic
 
-## Running locally
+## Запуск локально
 
-Create the env file and start the database:
+Создайте файл окружения и запустите базу данных:
 
 ```bash
 cp .env.example .env
 docker compose up -d
 ```
 
-Set `SECRET_KEY` in `.env` to a random value, for example the output of `openssl rand -hex 32`.
+Укажите в `.env` случайное значение `SECRET_KEY`, например результат команды `openssl rand -hex 32`.
 
-Install dependencies, create the tables and start the API:
+Установите зависимости, создайте таблицы и запустите API:
 
 ```bash
 cd backend
@@ -29,52 +29,51 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-Docs are at http://localhost:8000/docs. Run tests with `pytest` from `backend/`. They use a separate `shanyraq_test` database, which is created automatically.
+Документация API: http://localhost:8000/docs. Тесты запускаются командой `pytest` из папки `backend/`. Они используют отдельную базу `shanyraq_test`, которая создаётся автоматически.
 
 ## API
 
-| Endpoint | Who | What |
+| Эндпоинт | Кто может | Что делает |
 |---|---|---|
-| `POST /auth/register` | anyone | create a company and its first admin |
-| `POST /auth/login` | anyone | log in with company slug, email and password |
-| `POST /auth/refresh` | anyone with a refresh token | get a new pair of tokens |
-| `GET /me` | any user | current user |
-| `GET /departments` | any user | list departments of your company |
-| `POST /departments` | admin | create a department |
-| `GET /users`, `POST /users` | admin | list or create users |
-| `POST /requests` | any user | submit a request to a department |
-| `GET /requests` | any user | list the requests you can see (`status`, `department_id`, `limit`, `offset`) |
-| `GET /requests/{id}` | any user | one request, if you can see it |
-| `POST /requests/{id}/assign` | manager of the department, admin | give the request to someone in that department |
-| `POST /requests/{id}/status` | depends on the status | move the request forward, reject it or cancel it |
-| `GET /requests/{id}/history` | anyone who can see the request | who did what and when, with the state before and after |
-| `GET/POST /requests/{id}/comments` | anyone who can see the request | read or add comments |
+| `POST /auth/register` | любой | создаёт компанию и её первого администратора |
+| `POST /auth/login` | любой | вход по slug компании, email и паролю |
+| `POST /auth/refresh` | владелец refresh-токена | выдаёт новую пару токенов |
+| `GET /me` | любой пользователь | текущий пользователь |
+| `GET /departments` | любой пользователь | список отделов вашей компании |
+| `POST /departments` | админ | создаёт отдел |
+| `GET /users`, `POST /users` | админ | список пользователей или создание нового |
+| `POST /requests` | любой пользователь | подать заявку в отдел |
+| `GET /requests` | любой пользователь | список видимых вам заявок (`status`, `department_id`, `limit`, `offset`) |
+| `GET /requests/{id}` | любой пользователь | одна заявка, если вы её видите |
+| `POST /requests/{id}/assign` | руководитель отдела, админ | назначить заявку сотруднику этого отдела |
+| `POST /requests/{id}/status` | зависит от статуса | продвинуть заявку, отклонить или отменить |
+| `GET /requests/{id}/history` | тот, кто видит заявку | кто, что и когда сделал, с состоянием до и после |
+| `GET/POST /requests/{id}/comments` | тот, кто видит заявку | читать или добавлять комментарии |
 
-## Design decisions
+## Архитектурные решения
 
-**Multi-tenancy: one database, a `tenant_id` on every table.** This is simpler to run than a schema or database per company and works well for many small tenants. To avoid forgetting the filter in a query, all data access goes through `TenantRepository`, which adds `tenant_id` itself. `tests/test_tenant_isolation.py` checks that one company cannot read another's rows.
+**Мультитенантность: одна база данных и `tenant_id` в каждой таблице.** Так проще эксплуатировать, чем схему или базу на каждую компанию, и это хорошо подходит для множества небольших клиентов. Чтобы не забыть фильтр в запросе, весь доступ к данным идёт через `TenantRepository`, который сам добавляет `tenant_id`. Тест `tests/test_tenant_isolation.py` проверяет, что одна компания не может прочитать строки другой.
 
-**Indexes start with `tenant_id`.** Every query is for one company, so Postgres can narrow to that company first. `requests` has `(tenant_id, status)` and `(tenant_id, department_id)` for the two most common list views.
+**Индексы начинаются с `tenant_id`.** Каждый запрос относится к одной компании, поэтому Postgres сначала сужает выборку до неё. У `requests` есть индексы `(tenant_id, status)` и `(tenant_id, department_id)` для двух самых частых списков.
 
-**Uniqueness is per tenant.** A department name or a user email only has to be unique inside one company, so the constraints are `(tenant_id, name)` and `(tenant_id, email)`. Two companies can both have an "HR" department.
+**Уникальность действует внутри компании.** Название отдела и email пользователя должны быть уникальны только в пределах одной компании, поэтому ограничения такие: `(tenant_id, name)` и `(tenant_id, email)`. У двух компаний может быть отдел «HR».
 
-**Enums are stored as plain text.** Roles and request statuses are `VARCHAR` columns, not Postgres enum types. Adding a status later is a code change instead of a database migration.
+**Enum хранятся как обычный текст.** Роли и статусы заявок — это колонки `VARCHAR`, а не enum-типы Postgres. Добавить статус позже — это изменение кода, а не миграция базы.
 
-**Login needs a company slug.** Emails are only unique inside one company, so the same address can exist in two companies. The user logs in with the company slug plus email and password.
+**Для входа нужен slug компании.** Email уникален только внутри компании, поэтому один и тот же адрес может быть в двух компаниях. Пользователь входит по slug компании, email и паролю.
 
-**The tenant comes from the token, the role from the database.** The token holds the user id and company id. On each request the user is loaded from the database inside that company, so a changed role or a removed user takes effect immediately instead of when the token expires. Access tokens last 15 minutes and refresh tokens 7 days. A refresh token cannot be used as an access token, or the other way round.
+**Компания берётся из токена, роль — из базы.** В токене хранятся id пользователя и id компании. При каждом запросе пользователь загружается из базы внутри этой компании, поэтому смена роли или удаление пользователя действуют сразу, а не после истечения токена. Access-токены живут 15 минут, refresh-токены — 7 дней. Refresh-токен нельзя использовать как access-токен, и наоборот.
 
-**Passwords are hashed with argon2.** Login returns the same error for a wrong company, email or password, so it does not reveal which one was wrong.
+**Пароли хэшируются через argon2.** При неверной компании, email или пароле вход возвращает одну и ту же ошибку, поэтому нельзя узнать, что именно было неверным.
 
-**Roles and resource checks are separate.** `require_role` answers "may this role call this endpoint". `can_manage_department` (`app/permissions.py`) answers "may this manager act on this department's data". Admins manage every department, managers only their own.
+**Роли и проверки на уровне ресурса разделены.** `require_role` отвечает на вопрос «может ли эта роль вызвать этот эндпоинт». `can_manage_department` (`app/permissions.py`) отвечает на вопрос «может ли этот руководитель работать с данными этого отдела». Админы управляют всеми отделами, руководители — только своим.
 
-**A request moves through a fixed set of statuses.** `submitted` goes to `assigned`, then `in_progress`, then `done`. A request can be `rejected` at any point before it is done, and `cancelled` by its creator before work starts. `done`, `rejected` and `cancelled` are final. The allowed moves are one dictionary in `app/workflow.py`, so the rules are easy to read and test. An invalid move returns 409, and a move you are not allowed to make returns 403.
+**Заявка проходит фиксированный набор статусов.** `submitted` переходит в `assigned`, затем в `in_progress`, затем в `done`. Заявку можно `rejected` на любом шаге до завершения и `cancelled` её автором до начала работы. Статусы `done`, `rejected` и `cancelled` конечные. Допустимые переходы — один словарь в `app/workflow.py`, поэтому правила легко читать и тестировать. Недопустимый переход возвращает 409, а переход, который вам не разрешён, — 403.
 
-**Who can see a request is a database filter, not a check after loading.** Employees see requests they created or are assigned to, managers also see their department's requests, and admins see all. The rule is a SQL condition (`visible_requests` in `app/permissions.py`), so lists and pagination counts are right without loading rows only to throw them away. A request you cannot see returns 404, the same as one that does not exist, so its existence is not revealed.
+**Кто видит заявку, решает фильтр в базе, а не проверка после загрузки.** Сотрудники видят заявки, которые они создали или которые назначены на них, руководители дополнительно видят заявки своего отдела, а админы видят все. Правило — это SQL-условие (`visible_requests` в `app/permissions.py`), поэтому списки и счётчики пагинации корректны без загрузки лишних строк. Заявка, которую вы не видите, возвращает 404, как и несуществующая, поэтому её существование не раскрывается.
 
-**Lists are paginated** with `limit` (1 to 100) and `offset`, and return the total count. Newest requests come first.
+**Списки постраничные:** параметры `limit` (от 1 до 100) и `offset`, в ответе есть общее количество. Сначала идут новые заявки.
 
-**Two people cannot change the same request at once.** Assigning or changing the status first locks the request's row (`SELECT ... FOR UPDATE`), checks the rules, writes, and commits. If two managers press "assign" at the same moment, the second waits for the first to finish and then sees the request is already assigned, so it gets a 409 instead of silently overwriting the first. I chose a row lock over an optimistic version column because conflicts here are real and the lock is held for a few milliseconds. The lock is only on the one request, so requests do not block each other. `tests/test_concurrency.py` fires ten assigns at once and checks that exactly one wins and that the saved assignee is the winner's.
+**Двое не могут изменить одну заявку одновременно.** При назначении или смене статуса сначала блокируется строка заявки (`SELECT ... FOR UPDATE`), затем проверяются правила, выполняется запись и commit. Если два руководителя нажмут «назначить» одновременно, второй дождётся первого, увидит, что заявка уже назначена, и получит 409 вместо того, чтобы молча перезаписать результат первого. Я выбрал блокировку строки, а не оптимистичную колонку версии, потому что конфликты здесь реальны, а блокировка держится несколько миллисекунд. Блокируется только одна заявка, поэтому разные заявки друг другу не мешают. Тест `tests/test_concurrency.py` отправляет десять назначений одновременно и проверяет, что побеждает ровно одно и что сохранённый исполнитель — это исполнитель победителя.
 
-**The audit log is saved in the same transaction as the change.** Creating a request, assigning it and every status change add a row to `audit_logs` (who, what, when, and the values before and after as JSON), and one `commit` saves both. If the audit row cannot be written, the change is rolled back too, so there is never a change without a record, or a record of something that did not happen. Changes that are refused (403, 409) are not logged because nothing happened. The log is append-only in the code: the repository only has `record` and `list_for`, and there is no endpoint to edit or delete entries. Anyone who can see a request can read its history, so employees can follow the progress of their own requests. `tests/test_audit.py` includes a test that breaks the audit write on purpose and checks the request is left unchanged.
-
+**Журнал аудита сохраняется в той же транзакции, что и изменение.** Создание заявки, назначение и каждая смена статуса добавляют строку в `audit_logs` (кто, что, когда и значения до и после в формате JSON), а один `commit` сохраняет и то и другое. Если запись аудита не удалась, изменение тоже откатывается, поэтому не бывает изменения без записи или записи о том, чего не произошло. Отклонённые изменения (403, 409) не логируются, потому что ничего не произошло. Журнал только дополняется на уровне кода: у репозитория есть лишь `record` и `list_for`, а эндпоинта для изменения или удаления записей нет. Историю заявки может читать любой, кто её видит, поэтому сотрудники могут следить за ходом своих заявок. В `tests/test_audit.py` есть тест, который намеренно ломает запись аудита и проверяет, что заявка осталась без изменений.
