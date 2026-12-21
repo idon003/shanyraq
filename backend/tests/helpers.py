@@ -18,28 +18,35 @@ async def register(client, slug="acme", email="admin@acme.com", password="passwo
     return response.json()
 
 
-async def create_user(
-    client, admin_tokens, email, role="employee", department_id=None, company="acme"
-):
-    """Create a user as the admin, log in as them and return their tokens."""
+async def invite_user(client, admin_tokens, email, role="employee", department_id=None):
+    """Invite a user as the admin and return the response body."""
     response = await client.post(
         "/users",
         headers=auth(admin_tokens),
         json={
             "email": email,
             "full_name": "Someone",
-            "password": "password123",
             "role": role,
             "department_id": department_id,
         },
     )
     assert response.status_code == 201
-    login = await client.post(
-        "/auth/login",
-        json={"company_slug": company, "email": email, "password": "password123"},
+    return response.json()
+
+
+async def accept_invite(client, invite_token, password="password123"):
+    return await client.post(
+        "/auth/accept-invite",
+        json={"invite_token": invite_token, "password": password},
     )
-    assert login.status_code == 200
-    return login.json()
+
+
+async def create_user(client, admin_tokens, email, role="employee", department_id=None):
+    """Invite a user, accept the invite and return the new user's tokens."""
+    invite = await invite_user(client, admin_tokens, email, role, department_id)
+    response = await accept_invite(client, invite["invite_token"])
+    assert response.status_code == 200
+    return response.json()
 
 
 async def create_department(client, admin_tokens, name):

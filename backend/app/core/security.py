@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -5,6 +7,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 
 from app.core.config import settings
+from app.models import User
 
 hasher = PasswordHasher()
 
@@ -20,7 +23,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_token(user_id: int, tenant_id: int, token_type: str) -> str:
+def create_token(user: User, token_type: str) -> str:
     """token_type is "access" (short lived) or "refresh" (long lived)."""
     if token_type == "access":
         lifetime = timedelta(minutes=settings.access_token_expire_minutes)
@@ -28,8 +31,9 @@ def create_token(user_id: int, tenant_id: int, token_type: str) -> str:
         lifetime = timedelta(days=settings.refresh_token_expire_days)
 
     payload = {
-        "sub": str(user_id),
-        "tid": tenant_id,
+        "sub": str(user.id),
+        "tid": user.tenant_id,
+        "ver": user.token_version,
         "type": token_type,
         "exp": datetime.now(timezone.utc) + lifetime,
     }
@@ -42,3 +46,15 @@ def decode_token(token: str, token_type: str) -> dict:
     if payload.get("type") != token_type:
         raise jwt.InvalidTokenError("wrong token type")
     return payload
+
+
+def hash_invite_token(token: str) -> str:
+    # A plain SHA-256 is enough here: the token is long and random, so unlike a
+    # password it cannot be guessed, and we need to look it up by its hash.
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_invite_token() -> tuple[str, str]:
+    """Return a new random invite token and the hash to store."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_invite_token(token)

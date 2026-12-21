@@ -41,14 +41,32 @@ class UserOut(BaseModel):
     full_name: str
     role: Role
     department_id: int | None
+    is_active: bool
 
 
 class UserIn(BaseModel):
     email: Email
     full_name: str = Field(min_length=1, max_length=200)
-    password: Password
     role: Role = Role.employee
     department_id: int | None = None
+
+
+class InviteOut(BaseModel):
+    """The token is shown only once. The admin passes it on to the new user."""
+
+    user: UserOut
+    invite_token: str
+    expires_at: datetime
+
+
+class AcceptInviteIn(BaseModel):
+    invite_token: str
+    password: Password
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: Password
 
 
 class DepartmentIn(BaseModel):
