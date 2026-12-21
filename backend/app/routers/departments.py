@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache import cached, invalidate
 from app.db.session import get_session
 from app.deps import get_current_user, require_role
 from app.models import Role, User
@@ -16,7 +17,11 @@ async def list_departments(
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    return await DepartmentRepository(session, user.tenant_id).list()
+    async def load():
+        departments = await DepartmentRepository(session, user.tenant_id).list()
+        return [DepartmentOut.model_validate(d).model_dump() for d in departments]
+
+    return await cached(user.tenant_id, "departments", load)
 
 
 @router.post("", response_model=DepartmentOut, status_code=201)
@@ -33,6 +38,7 @@ async def create_department(
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status_code=409, detail="Department already exists")
+    await invalidate(user.tenant_id, "departments")
     return department
 
 
@@ -59,4 +65,5 @@ async def update_department(
         after={"sla_hours": department.sla_hours},
     )
     await session.commit()
+    await invalidate(user.tenant_id, "departments")
     return department

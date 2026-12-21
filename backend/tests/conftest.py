@@ -2,10 +2,12 @@ import asyncio
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app import cache
 from app.core.config import settings
 from app import models  # noqa: F401
 from app.db.base import Base
@@ -15,6 +17,18 @@ from tests.helpers import create_department, create_user, register, user_id
 
 server_url, _, _ = settings.database_url.rpartition("/")
 TEST_DB_URL = f"{server_url}/shanyraq_test"
+# Redis database 15 is only for tests: it is emptied before every test.
+TEST_REDIS_URL = f"{settings.redis_url.rpartition('/')[0]}/15"
+
+
+@pytest.fixture(autouse=True)
+async def redis(monkeypatch):
+    """Ids restart in every test, so the cache has to start empty too."""
+    client = Redis.from_url(TEST_REDIS_URL, decode_responses=True)
+    await client.flushdb()
+    monkeypatch.setattr(cache, "redis", client)
+    yield client
+    await client.aclose()
 
 
 @pytest.fixture(scope="session", autouse=True)
