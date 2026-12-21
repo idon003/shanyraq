@@ -2,8 +2,18 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
-from app.models import AuditLog, Comment, Department, Request, User
+from app.models import (
+    AuditLog,
+    Comment,
+    DeliveryStatus,
+    Department,
+    Notification,
+    Request,
+    Role,
+    User,
+)
 from app.permissions import visible_requests
+from app.workflow import is_overdue
 
 
 class TenantRepository:
@@ -53,6 +63,14 @@ class UserRepository(TenantRepository):
         )
         return await self.session.scalar(query)
 
+    async def managers_of(self, department_id: int):
+        query = select(User).where(
+            User.tenant_id == self.tenant_id,
+            User.department_id == department_id,
+            User.role == Role.manager,
+        )
+        return list(await self.session.scalars(query))
+
 
 class RequestRepository(TenantRepository):
     model = Request
@@ -74,7 +92,13 @@ class RequestRepository(TenantRepository):
         return await self.session.scalar(query)
 
     async def list_visible(
-        self, user: User, status=None, department_id=None, limit=20, offset=0
+        self,
+        user: User,
+        status=None,
+        department_id=None,
+        overdue=False,
+        limit=20,
+        offset=0,
     ):
         """Return one page of visible requests (newest first) and the total count."""
         conditions = [Request.tenant_id == self.tenant_id, visible_requests(user)]
@@ -82,6 +106,8 @@ class RequestRepository(TenantRepository):
             conditions.append(Request.status == status)
         if department_id is not None:
             conditions.append(Request.department_id == department_id)
+        if overdue:
+            conditions.append(is_overdue())
 
         total = await self.session.scalar(
             select(func.count()).select_from(Request).where(*conditions)
@@ -118,7 +144,7 @@ class AuditRepository(TenantRepository):
         """Add an entry to the current transaction. It is saved by the caller's commit,
         together with the change it describes."""
         return self.add(
-            actor_id=actor.id,
+            actor_id=actor.id if actor else None,
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,
@@ -135,5 +161,20 @@ class AuditRepository(TenantRepository):
                 AuditLog.entity_id == entity_id,
             )
             .order_by(AuditLog.id)
+        )
+        return list(await self.session.scalars(query))
+
+
+class NotificationRepository(TenantRepository):
+    model = Notification
+
+    async def list_failed(self):
+        query = (
+            select(Notification)
+            .where(
+                Notification.tenant_id == self.tenant_id,
+                Notification.status == DeliveryStatus.failed,
+            )
+            .order_by(Notification.id.desc())
         )
         return list(await self.session.scalars(query))

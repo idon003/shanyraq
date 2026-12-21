@@ -64,6 +64,7 @@ async def client(engine):
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as client:
+        client.engine = engine  # lets helpers read emails from the test database
         yield client
     app.dependency_overrides.clear()
 

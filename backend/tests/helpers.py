@@ -1,3 +1,9 @@
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Notification, User
+
+
 def auth(tokens: dict) -> dict:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
@@ -31,7 +37,23 @@ async def invite_user(client, admin_tokens, email, role="employee", department_i
         },
     )
     assert response.status_code == 201
-    return response.json()
+    return {
+        "user": response.json(),
+        "invite_token": await invite_token_for(client, email),
+    }
+
+
+async def invite_token_for(client, email):
+    """The token is only emailed, so read it from the newest queued invite."""
+    async with AsyncSession(client.engine) as session:
+        body = await session.scalar(
+            select(Notification.body)
+            .join(User, User.id == Notification.user_id)
+            .where(User.email == email, Notification.kind == "invite")
+            .order_by(Notification.id.desc())
+            .limit(1)
+        )
+    return body.split("Invite token: ")[1].strip()
 
 
 async def accept_invite(client, invite_token, password="password123"):

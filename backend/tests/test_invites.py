@@ -8,6 +8,7 @@ from tests.helpers import (
     accept_invite,
     auth,
     create_user,
+    invite_token_for,
     invite_user,
     register,
 )
@@ -92,7 +93,7 @@ async def test_new_invite_cancels_the_old_one(client):
     assert response.status_code == 200
 
     assert (await accept_invite(client, invite["invite_token"])).status_code == 400
-    new_token = response.json()["invite_token"]
+    new_token = await invite_token_for(client, "sam@acme.com")
     assert (await accept_invite(client, new_token)).status_code == 200
 
 

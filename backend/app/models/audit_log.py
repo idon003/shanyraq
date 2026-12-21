@@ -8,7 +8,6 @@ from app.db.base import Base
 
 
 class AuditLog(Base):
-    """One row per important change. Rows are only ever added, never edited."""
 
     __tablename__ = "audit_logs"
     __table_args__ = (
@@ -17,9 +16,9 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
-    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    action: Mapped[str] = mapped_column(String(50))  # e.g. "request.assigned"
-    entity_type: Mapped[str] = mapped_column(String(50))  # e.g. "request"
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # None: the system
+    action: Mapped[str] = mapped_column(String(50)) 
+    entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[int]
     before: Mapped[dict | None] = mapped_column(JSONB)
     after: Mapped[dict | None] = mapped_column(JSONB)

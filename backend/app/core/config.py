@@ -14,5 +14,13 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 7
     invite_expire_days: int = 3
 
+    redis_url: str = "redis://localhost:6379/0"
+    # Leave smtp_host empty to print emails to the worker log instead of sending.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "noreply@shanyraq.local"
+
 
 settings = Settings()

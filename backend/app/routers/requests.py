@@ -3,7 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
 from app.deps import get_current_user
-from app.models import Status, User
+from app.models import Request, Status, User
+from app.notifications import notify
 from app.permissions import can_manage_department
 from app.repositories import (
     AuditRepository,
@@ -22,6 +23,7 @@ from app.schemas import (
     RequestPage,
     StatusIn,
 )
+from app.sla import due_date
 from app.workflow import can_change_status, is_valid_transition
 
 router = APIRouter(prefix="/requests", tags=["requests"])
@@ -42,6 +44,17 @@ async def get_request_or_404(
     return request
 
 
+async def notify_user(
+    session: AsyncSession, actor: User, user_id: int, kind: str, request: Request, text: str
+):
+    """Queue an email about a request, unless it would go to the person acting."""
+    if user_id == actor.id:
+        return
+    recipient = await UserRepository(session, actor.tenant_id).get(user_id)
+    subject = f"Request #{request.id}: {request.title}"
+    notify(session, recipient, kind, subject, text)
+
+
 @router.post("", response_model=RequestOut, status_code=201)
 async def create_request(
     body: RequestIn,
@@ -58,6 +71,8 @@ async def create_request(
         title=body.title,
         description=body.description,
         department_id=body.department_id,
+        priority=body.priority,
+        sla_due_at=due_date(department, body.priority),
         created_by_id=user.id,
     )
     await session.flush()  # gives the new request its id
@@ -68,6 +83,18 @@ async def create_request(
         request.id,
         after={"status": request.status.value, "department_id": request.department_id},
     )
+    managers = await UserRepository(session, user.tenant_id).managers_of(
+        request.department_id
+    )
+    for manager in managers:
+        await notify_user(
+            session,
+            user,
+            manager.id,
+            "request_created",
+            request,
+            f"{user.full_name} sent a new request to your department.",
+        )
     await session.commit()
     return request
 
@@ -76,13 +103,14 @@ async def create_request(
 async def list_requests(
     status: Status | None = None,
     department_id: int | None = None,
+    overdue: bool = False,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     items, total = await RequestRepository(session, user.tenant_id).list_visible(
-        user, status, department_id, limit, offset
+        user, status, department_id, overdue, limit, offset
     )
     return RequestPage(items=items, total=total, limit=limit, offset=offset)
 
@@ -131,6 +159,14 @@ async def assign_request(
         before=before,
         after={"status": request.status.value, "assignee_id": request.assignee_id},
     )
+    await notify_user(
+        session,
+        user,
+        assignee.id,
+        "request_assigned",
+        request,
+        f"{user.full_name} assigned this request to you.",
+    )
     await session.commit()
     return request
 
@@ -165,6 +201,14 @@ async def change_status(
         request.id,
         before=before,
         after={"status": request.status.value},
+    )
+    await notify_user(
+        session,
+        user,
+        request.created_by_id,
+        "status_changed",
+        request,
+        f"Your request is now: {request.status.value}.",
     )
     await session.commit()
     return request

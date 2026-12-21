@@ -9,9 +9,10 @@ from app.core.security import hash_password, new_invite_token, verify_password
 from app.db.session import get_session
 from app.deps import get_current_user, require_role
 from app.models import Role, User
+from app.notifications import cancel_pending_invites, notify
 from app.repositories import AuditRepository, DepartmentRepository, UserRepository
 from app.routers.auth import make_tokens
-from app.schemas import ChangePasswordIn, InviteOut, TokenOut, UserIn, UserOut
+from app.schemas import ChangePasswordIn, TokenOut, UserIn, UserOut
 
 router = APIRouter(tags=["users"])
 
@@ -41,20 +42,24 @@ async def change_password(
     return make_tokens(user)  # so the caller stays logged in
 
 
-def issue_invite(user: User) -> str:
-    """Give the user a new invite token. Any earlier one stops working."""
+def send_invite(session: AsyncSession, user: User):
+    """Give the user a new invite token and email it. Earlier tokens stop working.
+
+    The token is only ever sent to the user's email, so the admin never sees it.
+    """
     token, user.invite_token_hash = new_invite_token()
     user.invite_expires_at = datetime.now(timezone.utc) + timedelta(
         days=settings.invite_expire_days
     )
-    return token
-
-
-def invite_response(user: User, token: str) -> InviteOut:
-    return InviteOut(
-        user=UserOut.model_validate(user),
-        invite_token=token,
-        expires_at=user.invite_expires_at,
+    notify(
+        session,
+        user,
+        "invite",
+        "You are invited to Shanyraq",
+        f"Hello {user.full_name},\n\n"
+        "Set your password with POST /auth/accept-invite. "
+        f"The invite works once and expires in {settings.invite_expire_days} days.\n\n"
+        f"Invite token: {token}",
     )
 
 
@@ -66,7 +71,7 @@ async def list_users(
     return await UserRepository(session, user.tenant_id).list()
 
 
-@router.post("/users", response_model=InviteOut, status_code=201)
+@router.post("/users", response_model=UserOut, status_code=201)
 async def create_user(
     body: UserIn,
     admin: User = Depends(require_role(Role.admin)),
@@ -85,7 +90,6 @@ async def create_user(
         role=body.role,
         department_id=body.department_id,
     )
-    token = issue_invite(user)
     try:
         await session.flush()  # gives the new user its id, fails if the email is taken
     except IntegrityError:
@@ -103,11 +107,12 @@ async def create_user(
             "department_id": user.department_id,
         },
     )
+    send_invite(session, user)  # after the flush: it needs the user's id
     await session.commit()
-    return invite_response(user, token)
+    return user
 
 
-@router.post("/users/{user_id}/invite", response_model=InviteOut)
+@router.post("/users/{user_id}/invite", response_model=UserOut)
 async def reissue_invite(
     user_id: int,
     admin: User = Depends(require_role(Role.admin)),
@@ -122,9 +127,10 @@ async def reissue_invite(
     if user.is_active:
         raise HTTPException(status_code=409, detail="User has already accepted")
 
-    token = issue_invite(user)
+    await cancel_pending_invites(session, user)
+    send_invite(session, user)
     AuditRepository(session, admin.tenant_id).record(
         admin, "user.invite_reissued", "user", user.id
     )
     await session.commit()
-    return invite_response(user, token)
+    return user

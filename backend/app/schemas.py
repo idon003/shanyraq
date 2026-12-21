@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 
-from app.models import Role, Status
+from app.models import Priority, Role, Status
 
 Email = Annotated[EmailStr, AfterValidator(str.lower)]
 Slug = Annotated[str, Field(pattern=r"^[a-z0-9-]{3,50}$")]
@@ -51,14 +51,6 @@ class UserIn(BaseModel):
     department_id: int | None = None
 
 
-class InviteOut(BaseModel):
-    """The token is shown only once. The admin passes it on to the new user."""
-
-    user: UserOut
-    invite_token: str
-    expires_at: datetime
-
-
 class AcceptInviteIn(BaseModel):
     invite_token: str
     password: Password
@@ -71,6 +63,11 @@ class ChangePasswordIn(BaseModel):
 
 class DepartmentIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    sla_hours: int = Field(default=72, ge=1, le=720)
+
+
+class DepartmentUpdate(BaseModel):
+    sla_hours: int = Field(ge=1, le=720)
 
 
 class DepartmentOut(BaseModel):
@@ -78,12 +75,14 @@ class DepartmentOut(BaseModel):
 
     id: int
     name: str
+    sla_hours: int
 
 
 class RequestIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
     department_id: int
+    priority: Priority = Priority.normal
 
 
 class RequestOut(BaseModel):
@@ -93,6 +92,9 @@ class RequestOut(BaseModel):
     title: str
     description: str
     status: Status
+    priority: Priority
+    sla_due_at: datetime | None
+    escalated_at: datetime | None
     created_by_id: int
     department_id: int
     assignee_id: int | None
@@ -133,8 +135,22 @@ class AuditLogOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    actor_id: int
+    actor_id: int | None  # None for actions done by the system
     action: str
     before: dict | None
     after: dict | None
+    created_at: datetime
+
+
+class FailedNotificationOut(BaseModel):
+    """The email text is left out on purpose."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    kind: str
+    subject: str
+    attempts: int
+    last_error: str | None
     created_at: datetime

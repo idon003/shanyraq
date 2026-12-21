@@ -1,3 +1,5 @@
+from sqlalchemy import and_, func
+
 from app.models import Request, Status, User
 from app.permissions import can_manage_department
 
@@ -22,3 +24,11 @@ def can_change_status(user: User, request: Request, new: Status) -> bool:
         return True
     # The person doing the work can start it and finish it.
     return new in (Status.in_progress, Status.done) and request.assignee_id == user.id
+
+# Statuses that still have work left, so their deadline still matters.
+OPEN_STATUSES = list(ALLOWED_TRANSITIONS)
+
+
+def is_overdue():
+    """A SQL condition: still open and past its deadline."""
+    return and_(Request.status.in_(OPEN_STATUSES), Request.sla_due_at < func.now())
