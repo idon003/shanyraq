@@ -30,7 +30,7 @@ async def get_current_user(
 
     user = await UserRepository(session, payload["tid"]).get(int(payload["sub"]))
     # An old version means the password was changed after this token was issued.
-    if user is None or payload.get("ver") != user.token_version:
+    if user is None or user.is_disabled or payload.get("ver") != user.token_version:
         raise unauthorized
     return user
 

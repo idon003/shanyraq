@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +20,7 @@ from app.schemas import (
     AuditLogOut,
     CommentIn,
     CommentOut,
+    ReassignIn,
     RequestIn,
     RequestOut,
     RequestPage,
@@ -104,13 +107,14 @@ async def list_requests(
     status: Status | None = None,
     department_id: int | None = None,
     overdue: bool = False,
+    assignee_id: int | None = None,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ):
     items, total = await RequestRepository(session, user.tenant_id).list_visible(
-        user, status, department_id, overdue, limit, offset
+        user, status, department_id, overdue, limit, offset, assignee_id
     )
     return RequestPage(items=items, total=total, limit=limit, offset=offset)
 
@@ -122,6 +126,17 @@ async def get_request(
     session: AsyncSession = Depends(get_session),
 ):
     return await get_request_or_404(request_id, user, session)
+
+
+def check_assignee(assignee: User | None, request: Request):
+    if assignee is None:
+        raise HTTPException(status_code=404, detail="Assignee not found")
+    if assignee.is_disabled:
+        raise HTTPException(status_code=400, detail="Assignee is disabled")
+    if assignee.department_id != request.department_id:
+        raise HTTPException(
+            status_code=400, detail="Assignee must belong to the request's department"
+        )
 
 
 @router.post("/{request_id}/assign", response_model=RequestOut)
@@ -141,12 +156,7 @@ async def assign_request(
         )
 
     assignee = await UserRepository(session, user.tenant_id).get(body.assignee_id)
-    if assignee is None:
-        raise HTTPException(status_code=404, detail="Assignee not found")
-    if assignee.department_id != request.department_id:
-        raise HTTPException(
-            status_code=400, detail="Assignee must belong to the request's department"
-        )
+    check_assignee(assignee, request)
 
     before = {"status": request.status.value, "assignee_id": request.assignee_id}
     request.assignee_id = assignee.id
@@ -154,6 +164,53 @@ async def assign_request(
     AuditRepository(session, user.tenant_id).record(
         user,
         "request.assigned",
+        "request",
+        request.id,
+        before=before,
+        after={"status": request.status.value, "assignee_id": request.assignee_id},
+    )
+    await notify_user(
+        session,
+        user,
+        assignee.id,
+        "request_assigned",
+        request,
+        f"{user.full_name} assigned this request to you.",
+    )
+    await session.commit()
+    return request
+
+
+@router.post("/{request_id}/reassign", response_model=RequestOut)
+async def reassign_request(
+    request_id: int,
+    body: ReassignIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Give an assigned or started request to someone else."""
+    request = await get_request_or_404(request_id, user, session, lock=True)
+
+    if not can_manage_department(user, request.department_id):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    if request.status not in (Status.assigned, Status.in_progress):
+        raise HTTPException(
+            status_code=409, detail=f"Cannot reassign a {request.status.value} request"
+        )
+    if request.assignee_id != body.current_assignee_id:
+        raise HTTPException(status_code=409, detail="The assignee has changed")
+    if body.assignee_id == request.assignee_id:
+        raise HTTPException(status_code=400, detail="Already assigned to this person")
+
+    assignee = await UserRepository(session, user.tenant_id).get(body.assignee_id)
+    check_assignee(assignee, request)
+
+    before = {"status": request.status.value, "assignee_id": request.assignee_id}
+    request.assignee_id = assignee.id
+    request.status = Status.assigned  # the new person has not started yet
+    AuditRepository(session, user.tenant_id).record(
+        user,
+        "request.reassigned",
         "request",
         request.id,
         before=before,
@@ -194,6 +251,8 @@ async def change_status(
 
     before = {"status": request.status.value}
     request.status = body.status
+    if body.status == Status.done:
+        request.completed_at = datetime.now(timezone.utc)
     AuditRepository(session, user.tenant_id).record(
         user,
         "request.status_changed",

@@ -42,6 +42,7 @@ class UserOut(BaseModel):
     role: Role
     department_id: int | None
     is_active: bool
+    is_disabled: bool
 
 
 class UserIn(BaseModel):
@@ -49,6 +50,14 @@ class UserIn(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     role: Role = Role.employee
     department_id: int | None = None
+
+
+class UserUpdate(BaseModel):
+    """Send only the fields you want to change. department_id: null removes it."""
+
+    role: Role | None = None
+    department_id: int | None = None
+    is_disabled: bool | None = None
 
 
 class AcceptInviteIn(BaseModel):
@@ -95,6 +104,7 @@ class RequestOut(BaseModel):
     priority: Priority
     sla_due_at: datetime | None
     escalated_at: datetime | None
+    completed_at: datetime | None
     created_by_id: int
     department_id: int
     assignee_id: int | None
@@ -111,6 +121,12 @@ class RequestPage(BaseModel):
 
 class AssignIn(BaseModel):
     assignee_id: int
+
+
+class ReassignIn(BaseModel):
+    assignee_id: int
+    # Who you believe has it now. If that changed meanwhile, you get a 409.
+    current_assignee_id: int
 
 
 class StatusIn(BaseModel):
@@ -154,3 +170,14 @@ class FailedNotificationOut(BaseModel):
     attempts: int
     last_error: str | None
     created_at: datetime
+
+
+class WorkloadOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    department_id: int
+    name: str
+    open: int
+    overdue: int
+    done: int
+    avg_resolution_hours: float | None  # None until something is done

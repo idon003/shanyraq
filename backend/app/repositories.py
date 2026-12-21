@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import Base
@@ -10,10 +10,11 @@ from app.models import (
     Notification,
     Request,
     Role,
+    Status,
     User,
 )
 from app.permissions import visible_requests
-from app.workflow import is_overdue
+from app.workflow import OPEN_STATUSES, is_overdue
 
 
 class TenantRepository:
@@ -52,6 +53,37 @@ class TenantRepository:
 
 class DepartmentRepository(TenantRepository):
     model = Department
+
+    async def workload(self, department_id: int | None = None):
+        """Request counts and average resolution time per department, in one query."""
+        done = Request.status == Status.done
+        seconds = func.extract("epoch", Request.completed_at - Request.created_at)
+        query = (
+            select(
+                Department.id.label("department_id"),
+                Department.name,
+                func.count(Request.id)
+                .filter(Request.status.in_(OPEN_STATUSES))
+                .label("open"),
+                func.count(Request.id).filter(is_overdue()).label("overdue"),
+                func.count(Request.id).filter(done).label("done"),
+                (func.avg(seconds).filter(done) / 3600).label("avg_resolution_hours"),
+            )
+            # outer join, so departments with no requests are listed too
+            .outerjoin(
+                Request,
+                and_(
+                    Request.department_id == Department.id,
+                    Request.tenant_id == self.tenant_id,
+                ),
+            )
+            .where(Department.tenant_id == self.tenant_id)
+            .group_by(Department.id)
+            .order_by(Department.id)
+        )
+        if department_id is not None:
+            query = query.where(Department.id == department_id)
+        return list(await self.session.execute(query))
 
 
 class UserRepository(TenantRepository):
@@ -99,6 +131,7 @@ class RequestRepository(TenantRepository):
         overdue=False,
         limit=20,
         offset=0,
+        assignee_id=None,
     ):
         """Return one page of visible requests (newest first) and the total count."""
         conditions = [Request.tenant_id == self.tenant_id, visible_requests(user)]
@@ -108,6 +141,8 @@ class RequestRepository(TenantRepository):
             conditions.append(Request.department_id == department_id)
         if overdue:
             conditions.append(is_overdue())
+        if assignee_id is not None:
+            conditions.append(Request.assignee_id == assignee_id)
 
         total = await self.session.scalar(
             select(func.count()).select_from(Request).where(*conditions)

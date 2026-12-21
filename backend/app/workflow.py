@@ -25,6 +25,7 @@ def can_change_status(user: User, request: Request, new: Status) -> bool:
     # The person doing the work can start it and finish it.
     return new in (Status.in_progress, Status.done) and request.assignee_id == user.id
 
+
 # Statuses that still have work left, so their deadline still matters.
 OPEN_STATUSES = list(ALLOWED_TRANSITIONS)
 

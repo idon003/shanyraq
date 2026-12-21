@@ -13,6 +13,8 @@ FIRST_RETRY_SECONDS = 30  # then 60, 120, 240
 
 def notify(session: AsyncSession, recipient: User, kind: str, subject: str, body: str):
     """Queue an email in the current transaction. The caller's commit saves it."""
+    if recipient.is_disabled:
+        return
     # Someone who has not accepted their invite can only be sent the invite.
     if kind != "invite" and not recipient.is_active:
         return
@@ -27,15 +29,17 @@ def notify(session: AsyncSession, recipient: User, kind: str, subject: str, body
     )
 
 
-async def cancel_pending_invites(session: AsyncSession, user: User):
-    """An older invite that was not sent yet has a dead token, so do not send it."""
+async def cancel_pending(session: AsyncSession, user: User, kind: str | None = None):
+    """Drop emails to this user that have not been sent yet."""
+    conditions = [
+        Notification.user_id == user.id,
+        Notification.status == DeliveryStatus.pending,
+    ]
+    if kind is not None:
+        conditions.append(Notification.kind == kind)
     await session.execute(
         update(Notification)
-        .where(
-            Notification.user_id == user.id,
-            Notification.kind == "invite",
-            Notification.status == DeliveryStatus.pending,
-        )
+        .where(*conditions)
         .values(status=DeliveryStatus.cancelled, body="")
     )
 
