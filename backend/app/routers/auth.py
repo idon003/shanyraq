@@ -30,7 +30,6 @@ def make_tokens(user: User) -> TokenOut:
 
 @router.post("/register", response_model=TokenOut, status_code=201)
 async def register(body: RegisterIn, session: AsyncSession = Depends(get_session)):
-    """Create a company together with its first admin."""
     tenant = Tenant(name=body.company_name, slug=body.company_slug)
     session.add(tenant)
     try:
@@ -83,9 +82,6 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(get_session))
 async def accept_invite(
     body: AcceptInviteIn, session: AsyncSession = Depends(get_session)
 ):
-    """An invited user chooses their password and is logged in."""
-    # Not filtered by tenant: the caller is not logged in yet, and the random
-    # token is what identifies the user. The row is locked so it works only once.
     user = await session.scalar(
         select(User)
         .where(User.invite_token_hash == hash_invite_token(body.invite_token))

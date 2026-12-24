@@ -8,11 +8,6 @@ logger = logging.getLogger(__name__)
 
 
 def send_email(to: str, subject: str, body: str) -> None:
-    """Send one email. Raises if it could not be sent.
-
-    With no SMTP_HOST configured (local development) the email is only written
-    to the log, so you can read it, including invite tokens, in the worker output.
-    """
     if not settings.smtp_host:
         logger.warning("Email to %s\nSubject: %s\n%s", to, subject, body)
         return

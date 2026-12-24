@@ -35,10 +35,6 @@ router = APIRouter(prefix="/requests", tags=["requests"])
 async def get_request_or_404(
     request_id: int, user: User, session: AsyncSession, lock=False
 ):
-    """Load a request, or 404 if it does not exist or the user cannot see it.
-
-    Pass lock=True when the request is about to be changed.
-    """
     request = await RequestRepository(session, user.tenant_id).get_visible(
         request_id, user, lock
     )
@@ -50,7 +46,6 @@ async def get_request_or_404(
 async def notify_user(
     session: AsyncSession, actor: User, user_id: int, kind: str, request: Request, text: str
 ):
-    """Queue an email about a request, unless it would go to the person acting."""
     if user_id == actor.id:
         return
     recipient = await UserRepository(session, actor.tenant_id).get(user_id)

@@ -18,11 +18,6 @@ from app.workflow import OPEN_STATUSES, is_overdue
 
 
 class TenantRepository:
-    """Data access for one company.
-
-    Every query goes through this class and is filtered by tenant_id,
-    so one company can never read or change another company's rows.
-    """
 
     model: type[Base]
 
@@ -55,7 +50,6 @@ class DepartmentRepository(TenantRepository):
     model = Department
 
     async def workload(self, department_id: int | None = None):
-        """Request counts and average resolution time per department, in one query."""
         done = Request.status == Status.done
         seconds = func.extract("epoch", Request.completed_at - Request.created_at)
         query = (
@@ -69,7 +63,6 @@ class DepartmentRepository(TenantRepository):
                 func.count(Request.id).filter(done).label("done"),
                 (func.avg(seconds).filter(done) / 3600).label("avg_resolution_hours"),
             )
-            # outer join, so departments with no requests are listed too
             .outerjoin(
                 Request,
                 and_(
@@ -108,12 +101,6 @@ class RequestRepository(TenantRepository):
     model = Request
 
     async def get_visible(self, id: int, user: User, lock=False):
-        """Get a request, but only if this user is allowed to see it.
-
-        With lock=True the row is locked until the transaction ends
-        (SELECT ... FOR UPDATE). Anyone else trying to change the same request
-        waits, then sees the new state. Use it when you are about to change it.
-        """
         query = select(Request).where(
             Request.id == id,
             Request.tenant_id == self.tenant_id,
@@ -133,7 +120,6 @@ class RequestRepository(TenantRepository):
         offset=0,
         assignee_id=None,
     ):
-        """Return one page of visible requests (newest first) and the total count."""
         conditions = [Request.tenant_id == self.tenant_id, visible_requests(user)]
         if status is not None:
             conditions.append(Request.status == status)
@@ -171,13 +157,10 @@ class CommentRepository(TenantRepository):
 
 
 class AuditRepository(TenantRepository):
-    """Only adds and reads entries. There is deliberately no way to edit or delete one."""
 
     model = AuditLog
 
     def record(self, actor, action, entity_type, entity_id, before=None, after=None):
-        """Add an entry to the current transaction. It is saved by the caller's commit,
-        together with the change it describes."""
         return self.add(
             actor_id=actor.id if actor else None,
             action=action,
